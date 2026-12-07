@@ -1,7 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Lottie from 'lottie-react';
-import { useEmailCheck } from '../../hooks/useEmailCheck';
 import { useUsernameCheck } from '../../hooks/useUsernameCheck';
 import { useSignUp } from '../../hooks/useSignUp';
 import { sendEmailVerification, verifyEmailCode } from '../../services/api';
@@ -49,7 +48,7 @@ const SignupPage: React.FC = () => {
     const [successNextUrl, setSuccessNextUrl] = useState<string | null>(null);
     const [emailSending, setEmailSending] = useState(false);
     const [emailSendError, setEmailSendError] = useState<string | null>(null);
-    const [emailSendRejected, setEmailSendRejected] = useState(false);
+    const [emailRejection, setEmailRejection] = useState<'invalid' | 'registered' | null>(null);
     const [emailVerifying, setEmailVerifying] = useState(false);
     const [verifyCodeState, setVerifyCodeState] = useState<VerifyCodeState>('DEFAULT');
     const [verifyTimer, setVerifyTimer] = useState(0);
@@ -60,7 +59,6 @@ const SignupPage: React.FC = () => {
     const usernameValid = USERNAME_REGEX.test(username);
     const usernameCheck = useUsernameCheck(step === 0 && usernameValid ? username : undefined, { debounceMs: 700 });
     const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-    const emailCheck = useEmailCheck(step === 2 && emailValid ? email : undefined, { debounceMs: 500 });
     const { loading, submit } = useSignUp();
 
     const passwordState = useMemo<PasswordState>(() => {
@@ -75,7 +73,7 @@ const SignupPage: React.FC = () => {
 
     const isVerificationSent = verifyTimer > 0 || resendTimer > 0 || verifyCodeState === 'SUCCESS';
     const isEmailVerified = verifyCodeState === 'SUCCESS' && signupToken.length > 0;
-    const emailAvailable = emailValid && emailCheck.available === true && !emailSendRejected;
+    const emailAvailable = emailValid && !emailRejection;
     const canSendVerification = emailAvailable && resendTimer === 0 && !emailSending && !isEmailVerified;
     const canVerifyCode = verifyCode.length === VERIFY_CODE_LENGTH && verifyTimer > 0 && !emailVerifying && !isEmailVerified;
 
@@ -128,7 +126,7 @@ const SignupPage: React.FC = () => {
         setVerifyTimer(0);
         setResendTimer(0);
         setEmailSendError(null);
-        setEmailSendRejected(false);
+        setEmailRejection(null);
         setGlobalError(null);
     }, [email]);
 
@@ -137,7 +135,7 @@ const SignupPage: React.FC = () => {
 
         setGlobalError(null);
         setEmailSendError(null);
-        setEmailSendRejected(false);
+        setEmailRejection(null);
         setEmailSending(true);
         setVerifyCode('');
         setSignupToken('');
@@ -156,13 +154,9 @@ const SignupPage: React.FC = () => {
             if (emailRef.current !== requestedEmail) return;
 
             const status = err?.response?.status;
-            if (status === 409) {
-                setEmailSendError('이미 사용중인 이메일입니다');
-                setEmailSendRejected(true);
-                setVerifyCodeState('ERROR');
-            } else if (status === 400) {
+            if (status === 400) {
                 setEmailSendError('유효한 이메일을 입력하세요');
-                setEmailSendRejected(true);
+                setEmailRejection('invalid');
                 setVerifyCodeState('ERROR');
             } else if (status === 429) {
                 setEmailSendError('인증번호 전송 요청이 너무 많습니다. 잠시 후 다시 시도해주세요.');
@@ -185,6 +179,7 @@ const SignupPage: React.FC = () => {
 
         try {
             const response = await verifyEmailCode(email, verifyCode);
+            if (emailRef.current !== email) return;
             setSignupToken(response.token);
             setVerifyCodeState('SUCCESS');
             setVerifyTimer(0);
@@ -192,7 +187,17 @@ const SignupPage: React.FC = () => {
             setStep(4);
         } catch (err: any) {
             const status = err?.response?.status;
-            if (status === 400 || status === 409) {
+            if (emailRef.current !== email) return;
+            if (status === 409) {
+                setVerifyCode('');
+                setSignupToken('');
+                setVerifyTimer(0);
+                setResendTimer(0);
+                setVerifyCodeState('DEFAULT');
+                setEmailRejection('registered');
+                setEmailSendError('이미 사용 중인 이메일입니다.');
+                setStep(2);
+            } else if (status === 400) {
                 setVerifyCode('');
                 setVerifyCodeState('ERROR');
             } else {
@@ -439,17 +444,23 @@ const SignupPage: React.FC = () => {
                                     placeholder="you@example.com"
                                     disabled={emailSending}
                                     valid={emailAvailable}
-                                    okText={emailAvailable ? '사용 가능한 이메일입니다' : undefined}
-                                    infoText={emailValid && emailCheck.loading ? '이메일 확인 중...' : undefined}
+                                    okText={emailAvailable ? '인증번호를 받을 이메일입니다' : undefined}
                                     errorText={
                                         email.length > 0 && !emailValid
                                             ? '유효한 이메일을 입력하세요'
-                                            : emailCheck.available === false
-                                            ? '이미 사용중인 이메일입니다'
-                                            : emailSendError ?? emailCheck.error ?? undefined
+                                            : emailSendError ?? undefined
                                     }
                                     onEnter={handleSendVerification}
                                 />
+                                {emailRejection === 'registered' && (
+                                    <button
+                                        type="button"
+                                        onClick={() => navigate('/login')}
+                                        className="min-h-11 rounded-xl border border-line px-4 font-semibold text-ink"
+                                    >
+                                        로그인하기
+                                    </button>
+                                )}
 
                             </div>
                         )}
